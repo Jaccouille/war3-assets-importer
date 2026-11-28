@@ -9,7 +9,7 @@ plugins {
 }
 
 group = 'com.hiveworkshop'
-version = '1.0.0'
+version = '1.1.0'
 
 // wc3libs and JMPQ3 2.x are built for Java 25, so this project must be too.
 def javaVersion = 25

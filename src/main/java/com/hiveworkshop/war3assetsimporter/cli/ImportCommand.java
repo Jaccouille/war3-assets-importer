@@ -29,7 +29,7 @@ import java.util.logging.Logger;
 @Command(
         name = "war3importer",
         mixinStandardHelpOptions = true,
-        version = "war3importer 1.0",
+        version = "war3importer 1.1.0",
         description = "Imports MDX/BLP assets into a Warcraft 3 map (.w3x/.w3m)."
 )
 public class ImportCommand implements Callable<Integer> {
