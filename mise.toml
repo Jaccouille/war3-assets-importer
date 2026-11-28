@@ -1,0 +1,4 @@
+# Java version for this project. With mise activated in your shell, entering
+# this folder sets JAVA_HOME/PATH to it (needed to launch Gradle 9: JDK 17+).
+[tools]
+java = "25.0.2"

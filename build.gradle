@@ -1,19 +1,24 @@
 import org.apache.tools.ant.taskdefs.condition.Os
 
+import javax.inject.Inject
+
 plugins {
     id 'java'
     id 'application'
-    id 'com.github.johnrengelman.shadow' version '7.1.2'
+    id 'com.gradleup.shadow' version '9.6.1'
 }
 
-group 'com.hiveworkshop'
-version '1.0.0'
+group = 'com.hiveworkshop'
+version = '1.0.0'
+
+// wc3libs and JMPQ3 2.x are built for Java 25, so this project must be too.
+def javaVersion = 25
 
 // Use Java toolchain so Gradle auto-detects (or downloads) the correct JDK
 // on any OS — no need for org.gradle.java.home in gradle.properties.
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
+        languageVersion = JavaLanguageVersion.of(javaVersion)
     }
 }
 
@@ -23,22 +28,28 @@ application {
 
 repositories {
     mavenCentral()
-    maven { url 'https://jitpack.io' }
-    maven { url 'http://maven.nikr.net/'; allowInsecureProtocol = true }
+    maven { url = uri('https://jitpack.io') }
+    maven { url = uri('http://maven.nikr.net/'); allowInsecureProtocol = true }
 }
 
 dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.8.1'
-    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.8.1'
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    // wc3libs: resolved from JitPack in CI using Jaccouille's fork (doo-units-subversion-9
-    // branch); substituted by the local composite build (../wc3libs) when that directory
-    // exists — see settings.gradle.
-    implementation 'com.github.Jaccouille:wc3libs:doo-units-subversion-9-SNAPSHOT'
+    // wc3libs: upstream inwc3/wc3libs from JitPack, pinned to a master commit
+    // (Warcraft III 3.0 map formats, W3I v39, DOO_UNITS subversion 9). Substituted
+    // by the local composite build (../wc3libs) when that directory exists — see
+    // settings.gradle.
+    implementation 'com.github.inwc3:wc3libs:da8be9e7ec'
 //    implementation "com.github.DrSuperGood:blp-iio-plugin:master"
     implementation files('libs/blp-iio-plugin.jar')
     // Water's wc3 libs
-    implementation 'com.github.inwc3:JMPQ3:1.7.14'
+    implementation 'com.github.inwc3:JMPQ3:v2.0.2'
+
+    // wc3libs logs through the SLF4J API only; route it into java.util.logging,
+    // which this app already uses.
+    implementation 'org.slf4j:slf4j-jdk14:2.0.17'
 
     // CLI framework
     implementation 'info.picocli:picocli:4.7.5'
@@ -95,7 +106,7 @@ processResources {
 //   ./gradlew jpackageTask  – build the native installer into build/dist/
 //
 // To refine the module list, run after shadowJar:
-//   jdeps --multi-release 17 --ignore-missing-deps --print-module-deps \
+//   jdeps --multi-release 25 --ignore-missing-deps --print-module-deps \
 //         build/libs/War3AssetsImporter.jar
 //
 // Add platform-specific icons once they are available:
@@ -113,10 +124,17 @@ def jlinkModules = [
         'java.management', // JMX  (transitive deps)
 ].join(',')
 
+// Project.exec() was removed in Gradle 9; tasks run tools through ExecOperations.
+interface InjectedExecOps {
+    @Inject
+    ExecOperations getExecOps()
+}
+def execOps = objects.newInstance(InjectedExecOps).execOps
+
 // Resolves the bin/ directory of the toolchain JDK at execution time.
 def jdkBin = { ->
     def home = javaToolchains.launcherFor {
-        languageVersion = JavaLanguageVersion.of(17)
+        languageVersion = JavaLanguageVersion.of(javaVersion)
     }.get().metadata.installationPath.asFile
     return new File(home, 'bin')
 }
@@ -136,12 +154,12 @@ tasks.register('jlinkTask') {
         def outDir = runtimeDir.get().asFile
         if (outDir.exists()) outDir.deleteDir()
 
-        exec {
+        execOps.exec {
             executable = jlink
             args '--add-modules', jlinkModules,
                  '--output',      outDir.absolutePath,
                  '--strip-debug',
-                 '--compress',    '2',
+                 '--compress',    'zip-6',
                  '--no-header-files',
                  '--no-man-pages'
         }
@@ -178,9 +196,11 @@ tasks.register('jpackageTask') {
             into staging
         }
 
+        // jpackage refuses to overwrite an existing image, so clear the previous one
+        delete(destDir)
         destDir.get().asFile.mkdirs()
 
-        exec {
+        execOps.exec {
             executable = jpackage
             args '--input',         staging.absolutePath,
                  '--main-jar',      'War3AssetsImporter.jar',

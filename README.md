@@ -40,7 +40,9 @@ https://github.com/user-attachments/assets/fbe70dc2-c9b8-428f-a1bf-4e5dca47ef6f
 
 ## Building from Source
 
-Requires JDK 17+ (the project uses a Java 17 toolchain).
+Requires JDK 25 (the project uses a Java 25 toolchain, as do wc3libs and JMPQ3 2.x).
+If no JDK 25 is installed, Gradle downloads one automatically. Gradle itself must be
+launched with JDK 17 or newer (`JAVA_HOME`).
 The Gradle wrapper is included, so no global Gradle installation is required.
 
 ```bash

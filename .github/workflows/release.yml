@@ -53,10 +53,10 @@ jobs:
         with:
           path: War3AssetsImporter   # sibling layout satisfies ../wc3libs if needed
 
-      - name: Set up Java 17 (Temurin)
+      - name: Set up Java 25 (Temurin)
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '25'
           distribution: 'temurin'
           cache: 'gradle'
 
