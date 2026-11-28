@@ -32,6 +32,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -108,70 +110,102 @@ public class ImportService {
         return (options.getFlattenPaths() || relativePath == null) ? filename : relativePath;
     }
 
+    private static final String SCRIPT_PATH = "war3map.j";
+    /** A unit-creation line written by an earlier import. */
+    private static final Pattern CREATE_UNIT_LINE =
+            Pattern.compile("(?m)^[ \\t]*set[ \\t]+u[ \\t]*=[ \\t]*BlzCreateUnitWithSkin\\(.*$");
+
     /**
-     * Reads {@code war3map.j} from the MPQ, injects (or replaces) the
-     * {@value #JASS_FUNCTION_NAME} block delimited by {@link #JASS_SECTION_BEGIN} /
-     * {@link #JASS_SECTION_END} markers, ensures the function is called from
-     * {@code main}, and writes the result back.
+     * Reads {@code war3map.j} from the MPQ, writes the {@value #JASS_FUNCTION_NAME} block
+     * delimited by the section markers, ensures the function is called from {@code main}, and
+     * writes the result back.
+     *
+     * <p>Units created by an earlier import are kept unless {@code keepExisting} is false: the
+     * game creates units from this script, so dropping a line removes that unit from the game
+     * even though it is still placed in war3mapUnits.doo and shown by the World Editor.
      */
     private static void updateWarcraft3Script(JMpqEditor mpq,
                                               List<UnitPlacement> placements,
+                                              boolean keepExisting,
                                               Consumer<String> log) {
-        if (!mpq.hasFile("war3map.j")) {
-            log.accept("Warning: war3map.j not found in map — cannot inject unit creation calls.");
+        if (!mpq.hasFile(SCRIPT_PATH)) {
+            // Lua maps were already warned about (and placement skipped) in insertAssets
+            if (!mpq.hasFile("war3map.lua")) {
+                log.accept("Warning: no war3map.j found in map — cannot inject unit creation calls.");
+            }
             return;
         }
         try {
-            String script = new String(mpq.extractFileAsBytes("war3map.j"), StandardCharsets.UTF_8);
+            String script = new String(mpq.extractFileAsBytes(SCRIPT_PATH), StandardCharsets.UTF_8);
+            script = injectUnitCreation(script, placements, keepExisting, log);
 
-            // Build the new function block
-            String block = buildJassFunctionBlock(placements);
-
-            // Replace existing section or inject before `function main`
-            if (script.contains(JASS_SECTION_BEGIN)) {
-                int start = script.indexOf(JASS_SECTION_BEGIN);
-                int end = script.indexOf(JASS_SECTION_END, start);
-                if (end != -1) {
-                    end += JASS_SECTION_END.length();
-                    if (end < script.length() && script.charAt(end) == '\n') end++;
-                    script = script.substring(0, start) + block + script.substring(end);
-                }
-            } else {
-                // First import: find `function main` and insert just before it
-                int mainIdx = script.indexOf("\nfunction main ");
-                if (mainIdx == -1) mainIdx = script.indexOf("\nfunction main\t");
-                if (mainIdx != -1) {
-                    script = script.substring(0, mainIdx + 1) + block + "\n"
-                            + script.substring(mainIdx + 1);
-                } else {
-                    script = script + "\n" + block;
-                }
-            }
-
-            // Ensure the function is called — insert after `call CreateAllUnits`
-            if (!script.contains(JASS_FUNCTION_CALL)) {
-                int idx = script.indexOf("call CreateAllUnits");
-                if (idx != -1) {
-                    int lineEnd = script.indexOf('\n', idx);
-                    if (lineEnd == -1) lineEnd = script.length() - 1;
-                    script = script.substring(0, lineEnd + 1)
-                            + "    " + JASS_FUNCTION_CALL + "\n"
-                            + script.substring(lineEnd + 1);
-                } else {
-                    log.accept("Warning: 'call CreateAllUnits' not found in war3map.j — "
-                            + "add 'call " + JASS_FUNCTION_NAME + "()' to main manually.");
-                }
-            }
-
-            byte[] bytes = script.getBytes(StandardCharsets.UTF_8);
-            mpq.deleteFile("war3map.j");
-            mpq.insertByteArray("war3map.j", bytes);
-            log.accept("Updated war3map.j with " + placements.size()
-                    + " BlzCreateUnitWithSkin call(s).");
+            mpq.deleteFile(SCRIPT_PATH);
+            mpq.insertByteArray(SCRIPT_PATH, script.getBytes(StandardCharsets.UTF_8));
         } catch (Exception ex) {
-            LOG.log(Level.WARNING, "Failed to update war3map.j", ex);
-            log.accept("Warning: could not update war3map.j — " + ex.getMessage());
+            LOG.log(Level.WARNING, "Failed to update " + SCRIPT_PATH, ex);
+            log.accept("Warning: could not update " + SCRIPT_PATH + " — " + ex.getMessage());
         }
+    }
+
+    private static String injectUnitCreation(String script, List<UnitPlacement> placements,
+                                             boolean keepExisting, Consumer<String> log) {
+        // Find the section an earlier import wrote, if any
+        int start = script.indexOf(JASS_SECTION_BEGIN);
+        int stop = start == -1 ? -1 : script.indexOf(JASS_SECTION_END, start);
+        List<String> lines = new ArrayList<>();
+        if (stop != -1 && keepExisting) {
+            Matcher existing = CREATE_UNIT_LINE.matcher(script.substring(start, stop));
+            while (existing.find()) lines.add(existing.group().strip());
+        }
+        int kept = lines.size();
+        for (UnitPlacement pl : placements) {
+            String line = String.format(Locale.ROOT,
+                    "set u = BlzCreateUnitWithSkin( p, '%s', %.3f, %.3f, %.3f, '%s' )",
+                    pl.id(), pl.x(), pl.y(), pl.angle(), pl.id());
+            if (!lines.contains(line)) lines.add(line);
+        }
+        String block = buildFunctionBlock(lines);
+
+        // Replace the existing section or inject before `function main`
+        if (stop != -1) {
+            stop += JASS_SECTION_END.length();
+            if (stop < script.length() && script.charAt(stop) == '\n') stop++;
+            script = script.substring(0, start) + block + script.substring(stop);
+        } else {
+            // First import: find `function main` and insert just before it
+            int mainIdx = script.indexOf("\nfunction main ");
+            if (mainIdx == -1) mainIdx = script.indexOf("\nfunction main\t");
+            if (mainIdx != -1) {
+                script = script.substring(0, mainIdx + 1) + block + "\n" + script.substring(mainIdx + 1);
+            } else {
+                script = script + "\n" + block;
+            }
+        }
+        log.accept("Updated " + SCRIPT_PATH + ": " + lines.size() + " imported unit(s) created at map start ("
+                + kept + " from earlier imports).");
+
+        // Ensure the function is called — after `call CreateAllUnits`, or before
+        // `call InitBlizzard` in maps without pre-placed units (they have no CreateAllUnits)
+        if (!script.contains(JASS_FUNCTION_CALL)) {
+            int idx = script.indexOf("call CreateAllUnits");
+            int initIdx = script.indexOf("call InitBlizzard");
+            if (idx != -1) {
+                int lineEnd = script.indexOf('\n', idx);
+                if (lineEnd == -1) lineEnd = script.length() - 1;
+                script = script.substring(0, lineEnd + 1)
+                        + "    " + JASS_FUNCTION_CALL + "\n"
+                        + script.substring(lineEnd + 1);
+            } else if (initIdx != -1) {
+                int lineStart = script.lastIndexOf('\n', initIdx) + 1;
+                script = script.substring(0, lineStart)
+                        + "    " + JASS_FUNCTION_CALL + "\n"
+                        + script.substring(lineStart);
+            } else {
+                log.accept("Warning: neither 'call CreateAllUnits' nor 'call InitBlizzard' found in war3map.j — "
+                        + "add '" + JASS_FUNCTION_CALL + "' to main manually.");
+            }
+        }
+        return script;
     }
 
     /**
@@ -192,20 +226,18 @@ public class ImportService {
     }
 
     /**
-     * Generates the JASS function block wrapped in section markers.
+     * Generates the unit-creation function block, wrapped in section markers.
+     * Lines are built with {@link Locale#ROOT}: a decimal comma (e.g. a French system
+     * locale) would make the script invalid.
      */
-    private static String buildJassFunctionBlock(List<UnitPlacement> placements) {
+    private static String buildFunctionBlock(List<String> createUnitLines) {
         StringBuilder sb = new StringBuilder();
         sb.append(JASS_SECTION_BEGIN).append("\n");
         sb.append("function ").append(JASS_FUNCTION_NAME).append(" takes nothing returns nothing\n");
-        if (!placements.isEmpty()) {
+        if (!createUnitLines.isEmpty()) {
             sb.append("    local player p = Player(0)\n");
             sb.append("    local unit u\n");
-            for (UnitPlacement pl : placements) {
-                sb.append(String.format(
-                        "    set u = BlzCreateUnitWithSkin( p, '%s', %.3f, %.3f, %.3f, '%s' )\n",
-                        pl.id(), pl.x(), pl.y(), pl.angle(), pl.id()));
-            }
+            for (String line : createUnitLines) sb.append("    ").append(line).append("\n");
         }
         sb.append("endfunction\n");
         sb.append(JASS_SECTION_END).append("\n");
@@ -283,6 +315,15 @@ public class ImportService {
     ) throws Exception {
         LOG.fine("insertAssets: " + selectedFiles.size() + " file(s), createUnits=" + options.getCreateUnits()
                 + " placeUnits=" + options.getPlaceUnits() + " baseUnit=" + options.getUnitOriginId());
+
+        // Placed units only reach the game through war3map.j, which Lua maps do not have:
+        // placing them would show units in the World Editor that never appear in game.
+        boolean placeUnits = options.getPlaceUnits();
+        if (placeUnits && !mpq.hasFile(SCRIPT_PATH) && mpq.hasFile("war3map.lua")) {
+            log.accept("Warning: this map uses a Lua script, which is not supported. Units are not placed; "
+                    + "their definitions are still created and can be placed in the World Editor.");
+            placeUnits = false;
+        }
 
         // ---- Load or create DOO_UNITS ----
         // If parsing unexpectedly fails we skip writing DOO_UNITS back so the existing
@@ -509,7 +550,7 @@ public class ImportService {
 
                     existingModelPaths.add(modelPath);
 
-                    if (options.getPlaceUnits() && placer != null) {
+                    if (placeUnits && placer != null) {
                         Coords2DF coords = placer.nextPosition();
                         if (coords != null) {
                             float cx = coords.getX().getVal();
@@ -553,7 +594,7 @@ public class ImportService {
                             altObj.set(MetaFieldId.valueOf("uico"), new War3String(iconFilename));
                         }
 
-                        if (options.getPlaceUnits() && placer != null) {
+                        if (placeUnits && placer != null) {
                             Coords2DF coords = placer.nextPosition();
                             if (coords != null) {
                                 float cx = coords.getX().getVal();
@@ -577,11 +618,10 @@ public class ImportService {
             }
         }
 
-        // Update war3map.j with BlzCreateUnitWithSkin calls when units are placed,
-        // or clear the section when clearUnits is requested.
-        if ((options.getCreateUnits() && options.getPlaceUnits()) || options.getClearUnits()) {
-            List<UnitPlacement> scriptPlacements = options.getClearUnits() ? List.of() : jassUnitPlacements;
-            updateWarcraft3Script(mpq, scriptPlacements, log);
+        // Update war3map.j with BlzCreateUnitWithSkin calls when units are placed;
+        // clearUnits drops the units earlier imports created.
+        if ((options.getCreateUnits() && placeUnits) || options.getClearUnits()) {
+            updateWarcraft3Script(mpq, jassUnitPlacements, !options.getClearUnits(), log);
         }
 
         // Write all modified structures back to MPQ
