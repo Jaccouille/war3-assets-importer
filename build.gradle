@@ -78,6 +78,13 @@ shadowJar {
 
 test {
     useJUnitPlatform()
+    // Opt-in RealMapsTest: ./gradlew test -Dwar3.testMaps=<folder of .w3x/.w3m maps>
+    def testMaps = System.getProperty('war3.testMaps')
+    if (testMaps) systemProperty 'war3.testMaps', testMaps
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
 }
 
 // Ensure source files are compiled as UTF-8 on all platforms (avoids garbled

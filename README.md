@@ -53,6 +53,9 @@ cd War3AssetsImporter
 # Build and run tests
 ./gradlew clean build
 
+# Also run the import against your own maps (copies only; the originals are not modified)
+./gradlew test -Dwar3.testMaps="/path/to/Warcraft III/Maps"
+
 # Run the app from source
 ./gradlew run
 

@@ -20,10 +20,11 @@ gradlew.bat build        # Windows
 The project uses the Gradle wrapper — no global Gradle installation needed.
 
 ## Key Dependencies
-- **wc3libs** (`net.moonlightflower`) — parse W3I, WTS, W3U, IMP, DOO_UNITS Warcraft 3 formats
-- **JMPQ3** (`com.github.inwc3:1.7.14`) — read/write MPQ archives (.w3x map files)
+- **wc3libs** (`com.github.inwc3:wc3libs`, pinned commit via JitPack) — parse W3I, WTS, W3U, IMP, DOO_UNITS Warcraft 3 formats. Warcraft III 3.0 `war3mapUnits.doo` (v13) is read *opaque* by wc3libs; `PlacedUnitsV13` appends new units to it
+- **JMPQ3** (`com.github.inwc3:JMPQ3:v2.0.2`) — read/write MPQ archives (.w3x map files); the code still uses the deprecated `JMpqEditor` API
+- Java 25 toolchain, Gradle 9.9
 - **blp-iio-plugin.jar** (local, `libs/`) — Java ImageIO plugin for BLP texture format
-- **JUnit 5** — testing (no tests written yet)
+- **JUnit 6** (Jupiter) — tests under `src/test/java`
 
 ## Project Structure
 
@@ -62,10 +63,11 @@ src/main/java/org/example/
 
 ## Settings / Config
 - `build.gradle` — dependencies and build config
-- `settings.gradle` — includes local `../wc3libs` build
+- `settings.gradle` — substitutes the local `../wc3libs` checkout for the JitPack wc3libs dependency when that directory exists
 - No external config files — all options are in-UI at runtime
 
 ## Notes
-- No test coverage yet; `src/test/` does not exist
+- Tests: `ImportServiceTest` / `MapMetadataServiceTest` run end-to-end imports on `src/test-sample` maps and on 3.0-format fixtures from wc3libs (`src/test/resources/wc3-3.0`). `RealMapsTest` is opt-in: `-Dwar3.testMaps=<folder>`
+- Map scripts: unit creation is injected into `war3map.j` (JASS only; on Lua maps units are defined but not placed, with a warning). Re-imports keep the units earlier imports added; Clear units drops them
 - The worktree `sleepy-hodgkin` is the active Claude workspace
 - `todo.md` at project root tracks pending tasks
