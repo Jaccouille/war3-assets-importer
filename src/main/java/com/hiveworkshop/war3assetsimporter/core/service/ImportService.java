@@ -427,7 +427,7 @@ public class ImportService {
 
         for (Path absolutePath : selectedFiles) {
             File f = absolutePath.toFile();
-            Path filePath = baseFolderPath.relativize(absolutePath.normalize());
+            Path filePath = baseFolderPath.relativize(absolutePath.toAbsolutePath().normalize());
             log.accept("Processing file: " + filePath);
             done[0]++;
             if (percentCallback != null) {

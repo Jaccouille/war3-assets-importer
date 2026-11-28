@@ -103,7 +103,7 @@ public class MapMetadataService {
      */
     public MapMetadata loadMetadata(File mapFile) throws Exception {
         LOG.info("Loading map metadata: " + mapFile.getAbsolutePath());
-        try (JMpqEditor mpqEditor = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0)) {
+        try (JMpqEditor mpqEditor = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0, MPQOpenOption.READ_ONLY)) {
 
             // --- Step 1: preview image (independent of W3I format) ---
             byte[] previewBytes = null;
@@ -206,7 +206,7 @@ public class MapMetadataService {
     public List<UnitEntry> loadMapUnits(File mapFile) {
         LOG.info("Loading unit definitions: " + mapFile.getName());
         List<UnitEntry> entries = new ArrayList<>();
-        try (JMpqEditor mpq = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0)) {
+        try (JMpqEditor mpq = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0, MPQOpenOption.READ_ONLY)) {
             if (!mpq.hasFile("war3map.w3u")) return entries;
 
             W3U w3u = new W3U(new Wc3BinInputStream(
@@ -257,7 +257,7 @@ public class MapMetadataService {
         float rangeY = maxY - minY;
         if (rangeX <= 0 || rangeY <= 0) return result;
 
-        try (JMpqEditor mpq = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0)) {
+        try (JMpqEditor mpq = new JMpqEditor(mapFile, MPQOpenOption.FORCE_V0, MPQOpenOption.READ_ONLY)) {
             if (!mpq.hasFile(DOO_UNITS.GAME_PATH.getName())) return result;
 
             DOO_UNITS doo = new DOO_UNITS(new Wc3BinInputStream(
