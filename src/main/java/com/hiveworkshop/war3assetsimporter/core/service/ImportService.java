@@ -378,6 +378,13 @@ public class ImportService {
             }
         }
 
+        // ---- Editor ids ----
+        // Every placed object needs its own editor id: the World Editor identifies units by it
+        // and can drop units sharing one when it regenerates the map script (Test Map, Save).
+        // Earlier versions of this tool wrote 0 for every unit; renumber such repeats, keeping
+        // the first holder's id so the editor's own objects are unchanged.
+        int nextEditorId = renumberDuplicateEditorIds(dooUnits, log);
+
         // ---- Load or create IMP ----
         IMP importFile;
         if (options.getClearAssets()) {
@@ -556,14 +563,8 @@ public class ImportService {
                             float cx = coords.getX().getVal();
                             float cy = coords.getY().getVal();
                             if (!dooUnitsParseFailed) {
-                                DOO_UNITS.Obj dooUnitObj = dooUnits.addObj();
-                                dooUnitObj.setTypeId(newId);
-                                if (useSkinIds) dooUnitObj.setSkinId(newId);
-                                dooUnitObj.setPos(new Coords3DF(cx, cy, 0));
-                                dooUnitObj.setAngle((float) Math.toRadians(options.getUnitAngle()));
-                                dooUnitObj.setScale(new Coords3DF(1F, 1F, 1F));
-                                dooUnitObj.setLifePerc(-1);
-                                dooUnitObj.setManaPerc(-1);
+                                addPlacedUnit(dooUnits, newId, useSkinIds, cx, cy,
+                                        (float) Math.toRadians(options.getUnitAngle()), nextEditorId++);
                             }
                             jassUnitPlacements.add(new UnitPlacement(idString, cx, cy, options.getUnitAngle()));
                             log.accept("Placed unit at: " + cx + ", " + cy);
@@ -600,14 +601,8 @@ public class ImportService {
                                 float cx = coords.getX().getVal();
                                 float cy = coords.getY().getVal();
                                 if (!dooUnitsParseFailed) {
-                                    DOO_UNITS.Obj dooUnitObj = dooUnits.addObj();
-                                    dooUnitObj.setTypeId(altId);
-                                    if (useSkinIds) dooUnitObj.setSkinId(altId);
-                                    dooUnitObj.setPos(new Coords3DF(cx, cy, 0));
-                                    dooUnitObj.setAngle((float) Math.toRadians(options.getUnitAngle()));
-                                    dooUnitObj.setScale(new Coords3DF(1F, 1F, 1F));
-                                    dooUnitObj.setLifePerc(-1);
-                                    dooUnitObj.setManaPerc(-1);
+                                    addPlacedUnit(dooUnits, altId, useSkinIds, cx, cy,
+                                            (float) Math.toRadians(options.getUnitAngle()), nextEditorId++);
                                 }
                                 jassUnitPlacements.add(new UnitPlacement(altIdString, cx, cy, options.getUnitAngle()));
                                 log.accept("Placed alternate unit [" + keyword + "] at: " + cx + ", " + cy);
@@ -641,6 +636,50 @@ public class ImportService {
             LOG.fine("Skipping war3mapUnits.doo rewrite — preserving original binary in MPQ.");
             log.accept("Skipped war3mapUnits.doo rewrite — original terrain units preserved in output map.");
         }
+    }
+
+    /**
+     * Adds a placed unit with the values the World Editor writes for one placed by hand:
+     * flags 2, the owner's colour (-1), no waygate (-1) and a unique editor id.
+     */
+    private static void addPlacedUnit(DOO_UNITS dooUnits, ObjId typeId, boolean useSkinIds,
+                                      float x, float y, float angleRad, int editorId) {
+        DOO_UNITS.Obj obj = dooUnits.addObj();
+        obj.setTypeId(typeId);
+        if (useSkinIds) obj.setSkinId(typeId);
+        obj.setPos(new Coords3DF(x, y, 0));
+        obj.setAngle(angleRad);
+        obj.setScale(new Coords3DF(1F, 1F, 1F));
+        obj.setFlags(2);
+        obj.setLifePerc(-1);
+        obj.setManaPerc(-1);
+        obj.setCustomColor(-1);
+        obj.setWaygateTargetRectIndex(-1);
+        obj.setEditorId(editorId);
+    }
+
+    /**
+     * Gives every placed object whose editor id repeats an earlier one a fresh id.
+     *
+     * @return the next free editor id
+     */
+    static int renumberDuplicateEditorIds(DOO_UNITS dooUnits, Consumer<String> log) {
+        int max = -1;
+        for (DOO_UNITS.Obj obj : dooUnits.getObjs()) max = Math.max(max, obj.getEditorId());
+        Set<Integer> seen = new HashSet<>();
+        int renumbered = 0;
+        for (DOO_UNITS.Obj obj : dooUnits.getObjs()) {
+            if (!seen.add(obj.getEditorId())) {
+                obj.setEditorId(++max);
+                seen.add(max);
+                renumbered++;
+            }
+        }
+        if (renumbered > 0) {
+            log.accept("Fixed " + renumbered + " placed unit(s) sharing an editor id (written by an earlier "
+                    + "version of this tool); the World Editor could drop them from the game.");
+        }
+        return max + 1;
     }
 
     private byte[] serializeW3u(W3U obj) throws Exception {
