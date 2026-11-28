@@ -76,6 +76,9 @@ jobs:
           cd build/dist
           if [ "$RUNNER_OS" = "macOS" ]; then
             zip -r "${{ matrix.zip-name }}" "War3AssetsImporter.app"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            # Windows runners have no zip command; 7-Zip is preinstalled
+            7z a -tzip "${{ matrix.zip-name }}" "War3AssetsImporter"
           else
             zip -r "${{ matrix.zip-name }}" "War3AssetsImporter"
           fi
