@@ -289,15 +289,28 @@ public class ImportService {
         // terrain units are left untouched in the output MPQ.
         DOO_UNITS dooUnits;
         boolean dooUnitsParseFailed = false;
+        // Set for Warcraft III 3.0 maps: dooUnits then only collects the units to append
+        PlacedUnitsV13 dooUnitsV13 = null;
         if (options.getClearUnits()) {
             dooUnits = new DOO_UNITS();
+            if (mpq.hasFile(DOO_UNITS.GAME_PATH.getName())) {
+                byte[] dooBytes = mpq.extractFileAsBytes(DOO_UNITS.GAME_PATH.getName());
+                if (PlacedUnitsV13.isV13(dooBytes)) dooUnitsV13 = PlacedUnitsV13.emptyLike(dooBytes);
+            }
             log.accept("Cleared existing units from map.");
         } else {
             if (mpq.hasFile(DOO_UNITS.GAME_PATH.getName())) {
                 try {
-                    dooUnits = new DOO_UNITS(new Wc3BinInputStream(
-                            new ByteArrayInputStream(mpq.extractFileAsBytes(DOO_UNITS.GAME_PATH.getName()))));
-                    log.accept("Loaded existing units from map (" + dooUnits.getObjs().size() + " units).");
+                    byte[] dooBytes = mpq.extractFileAsBytes(DOO_UNITS.GAME_PATH.getName());
+                    if (PlacedUnitsV13.isV13(dooBytes)) {
+                        // wc3libs preserves 3.0 files as opaque bytes and cannot extend them
+                        dooUnitsV13 = PlacedUnitsV13.parse(dooBytes);
+                        dooUnits = new DOO_UNITS();
+                        log.accept("Loaded existing units from map (" + dooUnitsV13.typeIds().size() + " units).");
+                    } else {
+                        dooUnits = new DOO_UNITS(new Wc3BinInputStream(new ByteArrayInputStream(dooBytes)));
+                        log.accept("Loaded existing units from map (" + dooUnits.getObjs().size() + " units).");
+                    }
                 } catch (Exception dooEx) {
                     LOG.log(Level.WARNING, "Could not parse war3mapUnits.doo — existing terrain units will be preserved unchanged.", dooEx);
                     log.accept("Warning: could not read existing terrain units. Existing terrain units will NOT be overwritten.");
@@ -582,7 +595,8 @@ public class ImportService {
         // If parsing failed, leave the existing binary untouched so the map's terrain units are preserved.
         if (!dooUnitsParseFailed) {
             mpq.deleteFile(DOO_UNITS.GAME_PATH.getName());
-            mpq.insertByteArray(DOO_UNITS.GAME_PATH.getName(), serializeDooUnits(dooUnits));
+            mpq.insertByteArray(DOO_UNITS.GAME_PATH.getName(),
+                    dooUnitsV13 != null ? dooUnitsV13.append(dooUnits.getObjs()) : serializeDooUnits(dooUnits));
         } else {
             LOG.fine("Skipping war3mapUnits.doo rewrite — preserving original binary in MPQ.");
             log.accept("Skipped war3mapUnits.doo rewrite — original terrain units preserved in output map.");
