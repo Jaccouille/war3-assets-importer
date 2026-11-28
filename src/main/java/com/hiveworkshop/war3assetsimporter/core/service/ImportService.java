@@ -175,6 +175,23 @@ public class ImportService {
     }
 
     /**
+     * Copies every field defined on {@code template} onto {@code target}.
+     *
+     * <p>Called before the per-asset overrides (model, name, icon, scale) are applied, so those
+     * take precedence over whatever the template carried.  Does nothing when the selected base
+     * unit is a stock unit rather than a custom template.
+     *
+     * @param template the custom unit acting as a template, or {@code null} for a stock base
+     * @param target   the newly created unit definition to populate
+     */
+    private static void copyTemplateFields(ObjMod.Obj template, ObjMod.Obj target) {
+        if (template == null) return;
+        for (MetaFieldId field : template.getFields()) {
+            target.set(field, template.get(field));
+        }
+    }
+
+    /**
      * Generates the JASS function block wrapped in section markers.
      */
     private static String buildJassFunctionBlock(List<UnitPlacement> placements) {
@@ -292,6 +309,21 @@ public class ImportService {
             }
         }
 
+        // ---- Determine the war3mapUnits.doo record layout ----
+        // wc3libs emits the Reforged skin-id field per object (only when it is non-null) and
+        // detects it on read from a discriminator byte, so it can round-trip a file whose
+        // records disagree.  The World Editor cannot: it reads every record with one fixed
+        // layout and desyncs on the first record that carries an unexpected skin id, which
+        // makes the whole map unopenable.  New objects therefore have to follow whatever the
+        // objects already present in the map use.
+        boolean useSkinIds = false;
+        for (DOO_UNITS.Obj existing : dooUnits.getObjs()) {
+            if (existing.getSkinId() != null) {
+                useSkinIds = true;
+                break;
+            }
+        }
+
         // ---- Load or create IMP ----
         IMP importFile;
         if (options.getClearAssets()) {
@@ -334,6 +366,20 @@ public class ImportService {
                 .collect(Collectors.toCollection(HashSet::new));
 
         String baseUnitId = options.getUnitOriginId() != null ? options.getUnitOriginId() : "hfoo";
+
+        // ---- Resolve the base unit as a template ----
+        // The chosen base may itself be a custom unit already defined in the map (a "template"
+        // unit carrying custom abilities, stats and so on).  war3map.w3u resolves an object's
+        // base id against the stock object table only — it does not follow custom-to-custom
+        // chains — so a custom base has to be flattened: derive the new unit from the template's
+        // own stock ancestor and copy the template's fields onto it.
+        ObjMod.Obj templateUnit = w3u.getObj(ObjId.valueOf(baseUnitId));
+        String effectiveBaseId = baseUnitId;
+        if (templateUnit != null) {
+            effectiveBaseId = templateUnit.getBaseId().toString();
+            log.accept("Using custom unit " + baseUnitId + " as template (stock ancestor: "
+                    + effectiveBaseId + ", " + templateUnit.getFields().size() + " field(s) copied).");
+        }
 
         Path baseFolderPath = rootFolder.toPath().toAbsolutePath().normalize();
         HashMap<String, File> insertedTextures = new HashMap<>();
@@ -438,7 +484,8 @@ public class ImportService {
                     ObjId newId = ObjId.valueOf(idString);
                     log.accept("Adding unit with ID: " + newId);
 
-                    ObjMod.Obj unitObj = w3u.addObj(newId, ObjId.valueOf(baseUnitId));
+                    ObjMod.Obj unitObj = w3u.addObj(newId, ObjId.valueOf(effectiveBaseId));
+                    copyTemplateFields(templateUnit, unitObj);
                     unitObj.set(MetaFieldId.valueOf("usca"), new War3Real((float) options.getUnitScaling()));
                     unitObj.set(MetaFieldId.valueOf("umdl"), new War3String(modelPath));
                     unitObj.set(MetaFieldId.valueOf("unam"), new War3String(unitName));
@@ -457,7 +504,7 @@ public class ImportService {
                             if (!dooUnitsParseFailed) {
                                 DOO_UNITS.Obj dooUnitObj = dooUnits.addObj();
                                 dooUnitObj.setTypeId(newId);
-                                dooUnitObj.setSkinId(newId);
+                                if (useSkinIds) dooUnitObj.setSkinId(newId);
                                 dooUnitObj.setPos(new Coords3DF(cx, cy, 0));
                                 dooUnitObj.setAngle((float) Math.toRadians(options.getUnitAngle()));
                                 dooUnitObj.setScale(new Coords3DF(1F, 1F, 1F));
@@ -483,7 +530,8 @@ public class ImportService {
                         ObjId altId = ObjId.valueOf(altIdString);
                         log.accept("Adding alternate unit [" + keyword + "] with ID: " + altId);
 
-                        ObjMod.Obj altObj = w3u.addObj(altId, ObjId.valueOf(baseUnitId));
+                        ObjMod.Obj altObj = w3u.addObj(altId, ObjId.valueOf(effectiveBaseId));
+                        copyTemplateFields(templateUnit, altObj);
                         altObj.set(MetaFieldId.valueOf("usca"), new War3Real((float) options.getUnitScaling()));
                         altObj.set(MetaFieldId.valueOf("umdl"), new War3String(modelPath));
                         altObj.set(MetaFieldId.valueOf("unam"), new War3String(unitName + " " + keyword));
@@ -500,7 +548,7 @@ public class ImportService {
                                 if (!dooUnitsParseFailed) {
                                     DOO_UNITS.Obj dooUnitObj = dooUnits.addObj();
                                     dooUnitObj.setTypeId(altId);
-                                    dooUnitObj.setSkinId(altId);
+                                    if (useSkinIds) dooUnitObj.setSkinId(altId);
                                     dooUnitObj.setPos(new Coords3DF(cx, cy, 0));
                                     dooUnitObj.setAngle((float) Math.toRadians(options.getUnitAngle()));
                                     dooUnitObj.setScale(new Coords3DF(1F, 1F, 1F));
